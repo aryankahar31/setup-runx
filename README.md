@@ -1,9 +1,15 @@
 # Setup Runx
 
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Setup%20Runx-blue?logo=github-actions)](https://github.com/marketplace/actions/setup-runx)
+[![Release](https://img.shields.io/github/v/release/aryankahar31/setup-runx)](https://github.com/aryankahar31/setup-runx/releases/tag/v1.0.0)
+[![CI](https://github.com/aryankahar31/setup-runx/actions/workflows/ci.yml/badge.svg)](https://github.com/aryankahar31/setup-runx/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+
 Official GitHub Action for [**Runx**](https://github.com/aryankahar31/runx) — *deterministic project runtimes without shell hooks*.
 
 Installs an immutable Runx release binary verified against its published `SHA256SUMS` manifest, caches `~/.runx/runtimes`, and optionally enforces `runx.lock` via `RUNX_LOCKED=1`.
 
+- GitHub Marketplace: [Setup Runx](https://github.com/marketplace/actions/setup-runx)
 - Core repository: [`aryankahar31/runx`](https://github.com/aryankahar31/runx)
 - Reproducible examples: [`aryankahar31/runx-examples`](https://github.com/aryankahar31/runx-examples)
 - Security policy: [`SECURITY.md`](./SECURITY.md)
