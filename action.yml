@@ -1,0 +1,277 @@
+name: 'Setup Runx'
+description: 'Install Runx with SHA-256 verification, cache ~/.runx/runtimes, and optionally enforce runx.lock'
+author: 'aryankahar31'
+branding:
+  icon: 'play'
+  color: 'purple'
+
+inputs:
+  version:
+    description: 'Exact Runx release version (e.g. "0.7.3" or "v0.7.3") or "latest"'
+    required: false
+    default: 'latest'
+  locked:
+    description: 'Set RUNX_LOCKED=1 so every runx invocation enforces runx.lock ("true" or "false")'
+    required: false
+    default: 'false'
+  cache:
+    description: 'Cache ~/.runx/runtimes between workflow runs ("true" or "false")'
+    required: false
+    default: 'true'
+  token:
+    description: 'GitHub token used only to query api.github.com when resolving version: latest'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: 'Resolved Runx release tag (e.g. v0.7.3)'
+    value: ${{ runner.os == 'Windows' && steps.install-windows.outputs.version || steps.install-unix.outputs.version }}
+  binary-path:
+    description: 'Absolute path to the installed runx binary'
+    value: ${{ runner.os == 'Windows' && steps.install-windows.outputs.binary-path || steps.install-unix.outputs.binary-path }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Validate inputs (Unix)
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_LOCKED: ${{ inputs.locked }}
+        INPUT_CACHE: ${{ inputs.cache }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$INPUT_VERSION" =~ ^(latest|v?[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+          echo "::error::Invalid version input. Expected 'latest' or a semantic version like '0.7.3' or 'v0.7.3'."
+          exit 1
+        fi
+        if [[ "$INPUT_LOCKED" != "true" && "$INPUT_LOCKED" != "false" ]]; then
+          echo "::error::Invalid locked input. Expected 'true' or 'false'."
+          exit 1
+        fi
+        if [[ "$INPUT_CACHE" != "true" && "$INPUT_CACHE" != "false" ]]; then
+          echo "::error::Invalid cache input. Expected 'true' or 'false'."
+          exit 1
+        fi
+
+    - name: Validate inputs (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_LOCKED: ${{ inputs.locked }}
+        INPUT_CACHE: ${{ inputs.cache }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if ($env:INPUT_VERSION -notmatch '^(latest|v?[0-9]+\.[0-9]+\.[0-9]+)$') {
+          Write-Error "Invalid version input. Expected 'latest' or a semantic version like '0.7.3' or 'v0.7.3'."
+          exit 1
+        }
+        if ($env:INPUT_LOCKED -notin @('true', 'false')) {
+          Write-Error "Invalid locked input. Expected 'true' or 'false'."
+          exit 1
+        }
+        if ($env:INPUT_CACHE -notin @('true', 'false')) {
+          Write-Error "Invalid cache input. Expected 'true' or 'false'."
+          exit 1
+        }
+
+    - name: Cache runx runtimes (strict lockfile key)
+      if: inputs.cache == 'true' && inputs.locked == 'true'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ~/.runx/runtimes
+        key: runx-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/runx.lock') }}
+
+    - name: Cache runx runtimes
+      if: inputs.cache == 'true' && inputs.locked != 'true'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ~/.runx/runtimes
+        key: runx-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/runx.lock') }}
+        restore-keys: |
+          runx-v1-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Install Runx (Linux/macOS)
+      id: install-unix
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        GH_API_TOKEN: ${{ inputs.token }}
+        RUNNER_OS_VAL: ${{ runner.os }}
+        RUNNER_ARCH_VAL: ${{ runner.arch }}
+      run: |
+        set -euo pipefail
+
+        case "${RUNNER_OS_VAL}:${RUNNER_ARCH_VAL}" in
+          Linux:X64)    asset="runx-linux-x64.tar.gz" ;;
+          Linux:ARM64)  asset="runx-linux-arm64.tar.gz" ;;
+          macOS:X64)    asset="runx-macos-x64.tar.gz" ;;
+          macOS:ARM64)  asset="runx-macos-arm64.tar.gz" ;;
+          *)
+            echo "::error::Unsupported platform: ${RUNNER_OS_VAL}/${RUNNER_ARCH_VAL}"
+            exit 1
+            ;;
+        esac
+
+        if [[ "$INPUT_VERSION" == "latest" ]]; then
+          auth_header=()
+          if [[ -n "${GH_API_TOKEN:-}" ]]; then
+            auth_header=(-H "Authorization: Bearer ${GH_API_TOKEN}")
+          fi
+          tag="$(curl -fsSL "${auth_header[@]}" -H "Accept: application/vnd.github+json"             "https://api.github.com/repos/aryankahar31/runx/releases/latest"             | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*//p' | head -n 1)"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Failed to resolve a valid latest Runx release tag."
+            exit 1
+          fi
+        else
+          tag="$INPUT_VERSION"
+          if [[ "${tag#v}" == "$tag" ]]; then
+            tag="v${tag}"
+          fi
+        fi
+
+        work="$(mktemp -d "${TMPDIR:-/tmp}/setup-runx.XXXXXX")"
+        trap 'rm -rf "$work"' EXIT
+
+        base_url="https://github.com/aryankahar31/runx/releases/download/${tag}"
+        curl -fsSL --proto '=https' --tlsv1.2 "${base_url}/${asset}" -o "${work}/${asset}"
+        curl -fsSL --proto '=https' --tlsv1.2 "${base_url}/SHA256SUMS" -o "${work}/SHA256SUMS"
+
+        expected="$(tr -d '' < "${work}/SHA256SUMS" | awk -v f="$asset" '$2 == f { print tolower($1); exit }')"
+        if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::Could not find a valid SHA-256 checksum for ${asset} in ${tag}/SHA256SUMS."
+          exit 1
+        fi
+
+        if command -v sha256sum >/dev/null 2>&1; then
+          actual="$(sha256sum "${work}/${asset}" | awk '{ print tolower($1) }')"
+        elif command -v shasum >/dev/null 2>&1; then
+          actual="$(shasum -a 256 "${work}/${asset}" | awk '{ print tolower($1) }')"
+        else
+          echo "::error::Neither sha256sum nor shasum is available; refusing unverified installation."
+          exit 1
+        fi
+
+        if [[ "$actual" != "$expected" ]]; then
+          echo "::error::SHA-256 checksum mismatch for ${asset} (${tag}): expected ${expected}, got ${actual}."
+          exit 1
+        fi
+        echo "Verified SHA-256 checksum for ${asset} (${tag})."
+
+        mkdir -p "${work}/extract" "$HOME/.runx/bin"
+        tar -xzf "${work}/${asset}" -C "${work}/extract"
+        bin_src="$(find "${work}/extract" -maxdepth 2 -type f -name runx | head -n 1)"
+        if [[ -z "$bin_src" ]]; then
+          echo "::error::Expected 'runx' binary not found in ${asset}."
+          exit 1
+        fi
+
+        dest="$HOME/.runx/bin/runx"
+        chmod +x "$bin_src"
+        mv -f "$bin_src" "$dest"
+
+        echo "$HOME/.runx/bin" >> "$GITHUB_PATH"
+        echo "version=${tag}" >> "$GITHUB_OUTPUT"
+        echo "binary-path=${dest}" >> "$GITHUB_OUTPUT"
+
+    - name: Install Runx (Windows)
+      id: install-windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        GH_API_TOKEN: ${{ inputs.token }}
+        RUNNER_ARCH_VAL: ${{ runner.arch }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+
+        if ($env:RUNNER_ARCH_VAL -ne 'X64') {
+          Write-Error "Unsupported Windows architecture: $($env:RUNNER_ARCH_VAL). Only X64 is currently published."
+          exit 1
+        }
+        $asset = 'runx-windows-x64.zip'
+
+        if ($env:INPUT_VERSION -eq 'latest') {
+          $headers = @{ Accept = 'application/vnd.github+json' }
+          if (-not [string]::IsNullOrEmpty($env:GH_API_TOKEN)) {
+            $headers['Authorization'] = "Bearer $($env:GH_API_TOKEN)"
+          }
+          $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/aryankahar31/runx/releases/latest' -Headers $headers
+          $tag = [string]$release.tag_name
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            Write-Error "Failed to resolve a valid latest Runx release tag."
+            exit 1
+          }
+        } else {
+          $tag = $env:INPUT_VERSION
+          if (-not $tag.StartsWith('v')) {
+            $tag = "v$tag"
+          }
+        }
+
+        $work = Join-Path ([System.IO.Path]::GetTempPath()) ("setup-runx-" + [System.Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $work -Force | Out-Null
+        try {
+          $baseUrl = "https://github.com/aryankahar31/runx/releases/download/$tag"
+          $archivePath = Join-Path $work $asset
+          $sumsPath = Join-Path $work 'SHA256SUMS'
+
+          Invoke-WebRequest -Uri "$baseUrl/$asset" -OutFile $archivePath
+          Invoke-WebRequest -Uri "$baseUrl/SHA256SUMS" -OutFile $sumsPath
+
+          $expected = $null
+          foreach ($line in (Get-Content -Path $sumsPath)) {
+            $trimmed = $line.Trim()
+            if ($trimmed -match '^([0-9a-fA-F]{64})\s+(.+)$') {
+              if ($Matches[2].Trim() -eq $asset) {
+                $expected = $Matches[1].ToLowerInvariant()
+                break
+              }
+            }
+          }
+          if ([string]::IsNullOrEmpty($expected)) {
+            Write-Error "Could not find a valid SHA-256 checksum for $asset in $tag/SHA256SUMS."
+            exit 1
+          }
+
+          $actual = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            Write-Error "SHA-256 checksum mismatch for $asset ($tag): expected $expected, got $actual."
+            exit 1
+          }
+          Write-Host "Verified SHA-256 checksum for $asset ($tag)."
+
+          $extractDir = Join-Path $work 'extract'
+          Expand-Archive -Path $archivePath -DestinationPath $extractDir -Force
+          $binSrc = Get-ChildItem -Path $extractDir -Filter 'runx.exe' -Recurse -File | Select-Object -First 1
+          if ($null -eq $binSrc) {
+            Write-Error "Expected 'runx.exe' binary not found in $asset."
+            exit 1
+          }
+
+          $binDir = Join-Path $HOME '.runxin'
+          New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+          $dest = Join-Path $binDir 'runx.exe'
+          Move-Item -Path $binSrc.FullName -Destination $dest -Force
+
+          Add-Content -Path $env:GITHUB_PATH -Value $binDir
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$tag"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "binary-path=$dest"
+        } finally {
+          Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+    - name: Enforce lockfile (Unix)
+      if: inputs.locked == 'true' && runner.os != 'Windows'
+      shell: bash
+      run: echo "RUNX_LOCKED=1" >> "$GITHUB_ENV"
+
+    - name: Enforce lockfile (Windows)
+      if: inputs.locked == 'true' && runner.os == 'Windows'
+      shell: pwsh
+      run: Add-Content -Path $env:GITHUB_ENV -Value 'RUNX_LOCKED=1'
