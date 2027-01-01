@@ -141,7 +141,7 @@ runs:
         curl -fsSL --proto '=https' --tlsv1.2 "${base_url}/${asset}" -o "${work}/${asset}"
         curl -fsSL --proto '=https' --tlsv1.2 "${base_url}/SHA256SUMS" -o "${work}/SHA256SUMS"
 
-        expected="$(tr -d '' < "${work}/SHA256SUMS" | awk -v f="$asset" '$2 == f { print tolower($1); exit }')"
+        expected="$(tr -d '\r' < "${work}/SHA256SUMS" | awk -v f="$asset" '$2 == f { print tolower($1); exit }')"
         if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
           echo "::error::Could not find a valid SHA-256 checksum for ${asset} in ${tag}/SHA256SUMS."
           exit 1
