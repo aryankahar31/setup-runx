@@ -122,7 +122,9 @@ runs:
           if [[ -n "${GH_API_TOKEN:-}" ]]; then
             auth_header=(-H "Authorization: Bearer ${GH_API_TOKEN}")
           fi
-          tag="$(curl -fsSL "${auth_header[@]}" -H "Accept: application/vnd.github+json"             "https://api.github.com/repos/aryankahar31/runx/releases/latest"             | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*//p' | head -n 1)"
+          tag="$(curl -fsSL "${auth_header[@]}" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/aryankahar31/runx/releases/latest" \
+            | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
           if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Failed to resolve a valid latest Runx release tag."
             exit 1
@@ -254,7 +256,7 @@ runs:
             exit 1
           }
 
-          $binDir = Join-Path $HOME '.runxin'
+          $binDir = Join-Path $HOME '.runx\bin'
           New-Item -ItemType Directory -Path $binDir -Force | Out-Null
           $dest = Join-Path $binDir 'runx.exe'
           Move-Item -Path $binSrc.FullName -Destination $dest -Force
